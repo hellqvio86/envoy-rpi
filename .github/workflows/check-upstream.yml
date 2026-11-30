@@ -63,6 +63,7 @@ jobs:
           fi
 
           if git ls-remote --exit-code --heads origin "refs/heads/${BRANCH}" >/dev/null 2>&1; then
+            git fetch origin "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
             git push --force-with-lease -u origin "${BRANCH}"
           else
             git push -u origin "${BRANCH}"
