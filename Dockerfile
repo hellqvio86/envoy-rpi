@@ -24,15 +24,21 @@ RUN git init && \
 
 # Disable Google TCMalloc (which assumes 48-bit VA) so Envoy runs on 39-bit arm64 Raspberry Pi kernels.
 RUN --mount=type=cache,target=/root/.cache/bazel,id=bazel-${TARGETARCH} \
-    ./bazel/setup_clang.sh /opt/llvm && \
-    export PATH="/opt/llvm/bin:${PATH}" CC=clang CXX=clang++ && \
-    bazel build \
-      --config=clang \
-      --define tcmalloc=disabled \
-      -c opt \
-      //source/exe:envoy-static && \
-    cp bazel-bin/source/exe/envoy-static /usr/local/bin/envoy && \
-    strip --strip-unneeded /usr/local/bin/envoy
+    bash -ec ' \
+      if [ -f ./bazel/setup_clang.sh ]; then \
+        ./bazel/setup_clang.sh /opt/llvm && \
+        export PATH="/opt/llvm/bin:${PATH}" CC=clang CXX=clang++; \
+        BAZEL_CONFIG=(--config=clang); \
+      else \
+        BAZEL_CONFIG=(); \
+      fi; \
+      bazel build \
+        "${BAZEL_CONFIG[@]}" \
+        --define tcmalloc=disabled \
+        -c opt \
+        //source/exe:envoy-static && \
+      cp bazel-bin/source/exe/envoy-static /usr/local/bin/envoy && \
+      strip --strip-unneeded /usr/local/bin/envoy'
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
 
