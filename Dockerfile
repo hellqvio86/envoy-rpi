@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-ARG ENVOY_VERSION=v1.36.13
-ARG ENVOY_COMMIT=eb0a95ba450a3e29a9a8e75f672e2c294493eea2
-ARG BUILD_BASE=envoyproxy/envoy-build-ubuntu:86873047235e9b8232df989a5999b9bebf9db69c@sha256:1b3c82ca34c505c4951918b2e0a0c3db88cf266ebbf4196e4b0fba8fa137ada3
+ARG ENVOY_VERSION=v1.40.2
+ARG ENVOY_COMMIT=b2d89e0ae53916f28770771fbdd49c5c99c5c5a2
+ARG BUILD_BASE=docker.io/envoyproxy/envoy-build:v0.2.5@sha256:8fdf16ea0d40cb0e4726b13f97df8b73e80e331b206b62b224ceb2498149a1d5
 ARG BUILD_DATE=""
 ARG VCS_REF=""
 
@@ -24,15 +24,20 @@ RUN git init && \
 
 # Disable Google TCMalloc (which assumes 48-bit VA) so Envoy runs on 39-bit arm64 Raspberry Pi kernels.
 RUN --mount=type=cache,target=/root/.cache/bazel,id=bazel-${TARGETARCH} \
-    ./bazel/setup_clang.sh /opt/llvm && \
-    export PATH="/opt/llvm/bin:${PATH}" CC=clang CXX=clang++ && \
-    bazel build \
-      --config=clang \
-      --define tcmalloc=disabled \
-      -c opt \
-      //source/exe:envoy-static && \
-    cp bazel-bin/source/exe/envoy-static /usr/local/bin/envoy && \
-    strip --strip-unneeded /usr/local/bin/envoy
+    bash -ec ' \
+      if [ -f ./bazel/setup_clang.sh ]; then \
+        ./bazel/setup_clang.sh /opt/llvm && \
+        export PATH="/opt/llvm/bin:${PATH}" CC=clang CXX=clang++; \
+        BAZEL_CONFIG=(--config=clang); \
+      else \
+        BAZEL_CONFIG=(); \
+      fi; \
+      bazel build \
+        "${BAZEL_CONFIG[@]}" \
+        --define tcmalloc=disabled \
+        -c opt \
+        //source/exe:envoy-static && \
+      cp bazel-bin/source/exe/envoy-static /usr/local/bin/envoy'
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
 

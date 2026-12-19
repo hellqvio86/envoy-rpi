@@ -50,6 +50,19 @@ assert_eq "ENVOY_VERSION=v1.36.13" "$(printf '%s\n' "${OUT}" | grep '^ENVOY_VERS
 assert_eq "ENVOY_COMMIT=eb0a95ba450a3e29a9a8e75f672e2c294493eea2" "$(printf '%s\n' "${OUT}" | grep '^ENVOY_COMMIT=')" "valid commit output"
 assert_eq "BUILD_BASE=envoyproxy/envoy-build-ubuntu:86873047235e9b8232df989a5999b9bebf9db69c@sha256:1b3c82ca34c505c4951918b2e0a0c3db88cf266ebbf4196e4b0fba8fa137ada3" "$(printf '%s\n' "${OUT}" | grep '^BUILD_BASE=')" "parsed bazelrc builder"
 
+VALID_BUILD_CONFIG="${TMP_DIR}/build-config.yml"
+cat > "${VALID_BUILD_CONFIG}" <<'EOF'
+build-image:
+  repo: docker.io/envoyproxy/envoy-build
+  sha: 8fdf16ea0d40cb0e4726b13f97df8b73e80e331b206b62b224ceb2498149a1d5
+  tag: v0.2.5
+EOF
+CONFIG_OUT="$("${REPO_ROOT}/bin/resolve-build-inputs.sh" \
+  --version v1.40.2 \
+  --envoy-commit b2d89e0ae53916f28770771fbdd49c5c99c5c5a2 \
+  --build-image-config "${VALID_BUILD_CONFIG}")"
+assert_eq "BUILD_BASE=docker.io/envoyproxy/envoy-build:v0.2.5@sha256:8fdf16ea0d40cb0e4726b13f97df8b73e80e331b206b62b224ceb2498149a1d5" "$(printf '%s\n' "${CONFIG_OUT}" | grep '^BUILD_BASE=')" "parsed upstream build image config"
+
 # Reject invalid versions (shell injection, whitespace, option-like, missing patch)
 assert_fails "reject shell metacharacters" "${REPO_ROOT}/bin/resolve-build-inputs.sh" --version 'v1.36.13;id' --envoy-commit eb0a95ba450a3e29a9a8e75f672e2c294493eea2 --bazelrc "${VALID_BAZELRC}"
 assert_fails "reject whitespace" "${REPO_ROOT}/bin/resolve-build-inputs.sh" --version 'v1.36.13 ' --envoy-commit eb0a95ba450a3e29a9a8e75f672e2c294493eea2 --bazelrc "${VALID_BAZELRC}"
