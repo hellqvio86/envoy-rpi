@@ -37,8 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/bazel,id=bazel-${TARGETARCH} \
         --define tcmalloc=disabled \
         -c opt \
         //source/exe:envoy-static && \
-      cp bazel-bin/source/exe/envoy-static /usr/local/bin/envoy && \
-      strip --strip-unneeded /usr/local/bin/envoy'
+      cp bazel-bin/source/exe/envoy-static /usr/local/bin/envoy'
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
 
