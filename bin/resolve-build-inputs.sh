@@ -10,6 +10,7 @@ ENVOY_VERSION=""
 ENVOY_COMMIT_OVERRIDE=""
 BUILD_BASE_OVERRIDE=""
 BAZELRC_FILE=""
+BUILD_IMAGE_CONFIG_FILE=""
 GITHUB_OUTPUT_MODE="false"
 
 show_help() {
@@ -24,6 +25,7 @@ Options:
   --envoy-commit <sha>  Explicit 40-char commit SHA override (offline/testing)
   --build-base <image>  Explicit builder image override (offline/testing)
   --bazelrc <path>      Local .bazelrc file to parse instead of fetching upstream
+  --build-image-config <path> Local upstream .github/config.yml to parse
   --github-output       Write outputs in GITHUB_OUTPUT format
   -h, --help            Show this help message and exit
 EOF
@@ -63,6 +65,25 @@ parse_bazelrc_builder() {
   printf '%s\n' "${match}"
 }
 
+parse_build_image_config() {
+  local config_path="$1"
+  local repo tag sha
+
+  repo="$(awk '/^build-image:/ { in_section=1; next } in_section && /^  repo:[[:space:]]/ { print $2; exit }' "${config_path}")"
+  tag="$(awk '/^build-image:/ { in_section=1; next } in_section && /^  tag:[[:space:]]/ { print $2; exit }' "${config_path}")"
+  sha="$(awk '/^build-image:/ { in_section=1; next } in_section && /^  sha:[[:space:]]/ { print $2; exit }' "${config_path}")"
+
+  if [[ -z "${repo}" || -z "${tag}" || ! "${sha}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "❌ Error: Could not find repo, tag, and sha256 pin in build image config ${config_path}." >&2
+    return 1
+  fi
+  if [[ ! "${repo}" =~ ^[a-zA-Z0-9._:/-]+$ || ! "${tag}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+    echo "❌ Error: Invalid repo or tag in build image config ${config_path}." >&2
+    return 1
+  fi
+  printf '%s:%s@sha256:%s\n' "${repo}" "${tag}" "${sha}"
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)
@@ -89,6 +110,11 @@ while [[ $# -gt 0 ]]; do
       BAZELRC_FILE="$2"
       shift 2
       ;;
+    --build-image-config)
+    [[ $# -ge 2 ]] || { echo "❌ Error: --build-image-config requires an argument." >&2; exit 2; }
+    BUILD_IMAGE_CONFIG_FILE="$2"
+    shift 2
+    ;;
     --github-output)
       GITHUB_OUTPUT_MODE="true"
       shift
@@ -121,17 +147,21 @@ else
 fi
 
 if [[ -n "${BUILD_BASE_OVERRIDE}" ]]; then
-  if [[ ! "${BUILD_BASE_OVERRIDE}" =~ ^envoyproxy/envoy-build-ubuntu:[a-f0-9]+@sha256:[a-f0-9]{64}$ ]]; then
-    echo "❌ Error: Invalid --build-base override '${BUILD_BASE_OVERRIDE}'. Expected 'envoyproxy/envoy-build-ubuntu:<tag>@sha256:<64-hex>'." >&2
+  if [[ ! "${BUILD_BASE_OVERRIDE}" =~ ^(docker\.io/)?envoyproxy/envoy-build(-ubuntu)?:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$ ]]; then
+    echo "❌ Error: Invalid --build-base override '${BUILD_BASE_OVERRIDE}'. Expected an Envoy build image pinned with @sha256:<64-hex>." >&2
     exit 1
   fi
   BUILD_BASE="${BUILD_BASE_OVERRIDE}"
   echo "⚠️ Using explicit BUILD_BASE override: ${BUILD_BASE}" >&2
 else
   TMP_BAZELRC=""
+  TMP_BUILD_IMAGE_CONFIG=""
   cleanup() {
     if [[ -n "${TMP_BAZELRC}" && -f "${TMP_BAZELRC}" ]]; then
       rm -f "${TMP_BAZELRC}"
+    fi
+    if [[ -n "${TMP_BUILD_IMAGE_CONFIG}" && -f "${TMP_BUILD_IMAGE_CONFIG}" ]]; then
+      rm -f "${TMP_BUILD_IMAGE_CONFIG}"
     fi
   }
   trap cleanup EXIT
@@ -139,13 +169,21 @@ else
   if [[ -n "${BAZELRC_FILE}" ]]; then
     [[ -f "${BAZELRC_FILE}" ]] || { echo "❌ Error: .bazelrc file not found: ${BAZELRC_FILE}" >&2; exit 1; }
     BUILD_BASE="$(parse_bazelrc_builder "${BAZELRC_FILE}")"
+  elif [[ -n "${BUILD_IMAGE_CONFIG_FILE}" ]]; then
+    [[ -f "${BUILD_IMAGE_CONFIG_FILE}" ]] || { echo "❌ Error: build image config file not found: ${BUILD_IMAGE_CONFIG_FILE}" >&2; exit 1; }
+    BUILD_BASE="$(parse_build_image_config "${BUILD_IMAGE_CONFIG_FILE}")"
   else
-    TMP_BAZELRC="$(mktemp)"
-    if ! curl -fsSL "https://raw.githubusercontent.com/envoyproxy/envoy/${ENVOY_COMMIT}/.bazelrc" -o "${TMP_BAZELRC}"; then
-      echo "❌ Error: Failed to fetch upstream .bazelrc for Envoy ${ENVOY_VERSION} (${ENVOY_COMMIT})." >&2
-      exit 1
+    TMP_BUILD_IMAGE_CONFIG="$(mktemp)"
+    if curl -fsSL "https://raw.githubusercontent.com/envoyproxy/envoy/${ENVOY_COMMIT}/.github/config.yml" -o "${TMP_BUILD_IMAGE_CONFIG}"; then
+      BUILD_BASE="$(parse_build_image_config "${TMP_BUILD_IMAGE_CONFIG}")"
+    else
+      TMP_BAZELRC="$(mktemp)"
+      if ! curl -fsSL "https://raw.githubusercontent.com/envoyproxy/envoy/${ENVOY_COMMIT}/.bazelrc" -o "${TMP_BAZELRC}"; then
+        echo "❌ Error: Failed to fetch upstream build image config or .bazelrc for Envoy ${ENVOY_VERSION} (${ENVOY_COMMIT})." >&2
+        exit 1
+      fi
+      BUILD_BASE="$(parse_bazelrc_builder "${TMP_BAZELRC}")"
     fi
-    BUILD_BASE="$(parse_bazelrc_builder "${TMP_BAZELRC}")"
   fi
 fi
 
